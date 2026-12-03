@@ -59,3 +59,7 @@ a{color:var(--ink)}
 @media(max-width:620px){.srow{grid-template-columns:1fr 1fr}}
 a{color:var(--ink)}
 .code{font:700 1rem "Bricolage Grotesque",monospace;letter-spacing:.08em}
+.pksel{margin:2px 0 8px}
+.pklist{display:grid;gap:6px;margin-top:8px}
+.pkopt{text-align:left;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:10px 12px;font:600 1rem Figtree,sans-serif;cursor:pointer;display:flex;flex-direction:column}
+.pkopt small{color:var(--mute);font-weight:400}

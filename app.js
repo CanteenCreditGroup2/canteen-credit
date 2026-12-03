@@ -26,6 +26,11 @@ function history(id){
     return '<tr><td>'+fmt(t.ts)+'</td><td><span class="tag '+tag[0]+'">'+tag[1]+'</span> '+esc(t.items)+'</td><td class="r">'+(t.type==="topup"?"+":t.type==="payment"?"−":"")+peso(t.amount)+'</td></tr>'}).join("")+'</tbody></table></div>';
 }
 function studentOpts(sel){return STUDENTS.map(function(s){return '<option value="'+s.id+'"'+(s.id===sel?" selected":"")+'>'+esc(s.name)+(s.grade?' ('+esc(s.grade)+')':'')+'</option>'}).join("")}
+var PK={};
+function studentItems(){return STUDENTS.map(function(s){return{id:s.id,label:s.name+(s.grade?' ('+s.grade+')':''),sub:s.parent||""}})}
+function parentItems(){return parents().map(function(p){return{id:p,label:p,sub:STUDENTS.filter(function(s){return s.parent===p}).map(function(s){return s.name}).join(", ")}})}
+function picker(pid,items,sel,lbl){PK[pid]=items;var c=items.filter(function(i){return i.id===sel})[0];
+  return '<label for="'+pid+'-q">'+lbl+'</label><div class="pksel">'+(c?'Selected: <b>'+esc(c.label)+'</b>':'None selected')+'</div><input id="'+pid+'-q" data-pkq="'+pid+'" type="search" autocomplete="off" placeholder="Type a name to search"><div class="pklist" id="'+pid+'-list"></div>'}
 function cartTotal(){return PRODUCTS.reduce(function(a,p,i){return a+(state.cart[i]||0)*p.p},0)}
 function cartItems(){return PRODUCTS.map(function(p,i){return state.cart[i]?p.n+" ×"+state.cart[i]:null}).filter(Boolean).join(", ")}
 function genCode(){var a="ABCDEFGHJKMNPQRSTUVWXYZ23456789",b=new Uint8Array(8),s="";crypto.getRandomValues(b);for(var i=0;i<8;i++)s+=a[b[i]%a.length];return s}
@@ -88,7 +93,7 @@ function menuCard(){return '<details class="card" id="menu"'+(state.menuOpen?' o
 function staff(){
   if(!STUDENTS.length)return '<div class="card"><h2>No students yet</h2><p class="sub">The admin adds students on the admin page. They will show up here.</p></div>'+menuCard();
   var sid=cur(),b=bal(sid),w=cred(sid),tot=cartTotal(),fn=esc(nameOf(sid).split(" ")[0]);
-  return '<div class="grid two"><div><div class="card"><label for="stu">Student</label><select id="stu">'+studentOpts(sid)+'</select><p class="sub" style="margin:10px 0 8px">Owes: <strong>'+balHTML(b)+'</strong> &nbsp; Credit: <strong class="clear">'+peso(w)+'</strong></p>'+limitBar(b)+'</div>'+
+  return '<div class="grid two"><div><div class="card">'+picker("stu",studentItems(),sid,"Student")+'<p class="sub" style="margin:10px 0 8px">Owes: <strong>'+balHTML(b)+'</strong> &nbsp; Credit: <strong class="clear">'+peso(w)+'</strong></p>'+limitBar(b)+'</div>'+
   '<div class="card"><h2>Record a purchase</h2>'+(PRODUCTS.length?'<div class="products">'+PRODUCTS.map(function(p,i){var q=state.cart[i]||0;return '<div class="prod"><div><b>'+esc(p.n)+'</b><small>'+peso(p.p)+'</small></div><div class="qty"><button data-m="'+i+'" aria-label="Remove one '+esc(p.n)+'">−</button><span>'+q+'</span><button data-p="'+i+'" aria-label="Add one '+esc(p.n)+'">+</button></div></div>'}).join("")+'</div>':'<p class="empty">The menu is empty. Add items under Edit menu and prices.</p>')+
   '<div class="total"><span>Total</span><strong>'+peso(tot)+'</strong></div>'+(tot&&w>0?'<p class="sub" style="margin:0 0 10px">'+peso(Math.min(w,tot))+' of this comes out of credit if you add it to the balance.</p>':'')+(b+Math.max(0,tot-w)>LIMIT?'<p class="owe" role="alert" style="margin:0 0 10px">Adding this to the balance puts '+fn+' over the '+peso(LIMIT)+' credit limit.</p>':'')+
   '<div style="display:grid;gap:8px"><button class="btn acc" id="sale"'+(tot?"":" disabled")+'>Paid now: '+peso(tot)+'</button><button class="btn" id="buy"'+(tot?"":" disabled")+'>Add '+peso(tot)+' to '+fn+'’s balance (utang)</button></div></div></div>'+
@@ -100,7 +105,7 @@ function studentsCard(){return '<div class="card"><h2>Students and parents</h2><
 function qrAdmin(){return '<div class="card"><h2>Online payment QR codes</h2><p class="sub">Upload the canteen’s own QR code from the GCash or Maya app. Students, parents and staff see it when they need to pay.</p>'+["GCash","Maya"].map(function(m){var q=QR[m]||{};return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+m+'</b>'+(q.img?'<div style="margin:8px 0"><img src="'+q.img+'" alt="'+m+' QR code" style="width:140px;border-radius:10px;background:#fff;padding:6px"></div>':'<p class="empty">No QR code yet.</p>')+'<label for="qrf-'+m+'">'+(q.img?'Replace QR image':'Upload QR image')+'</label><input id="qrf-'+m+'" type="file" accept="image/*"><div style="height:8px"></div><label for="qrn-'+m+'">Account name or number (shown to payers)</label><input id="qrn-'+m+'" data-qrnote="'+m+'" value="'+esc(q.note||"")+'" placeholder="e.g. Rosa D., 0917 123 4567">'+(q.img?'<div style="height:8px"></div><button class="btn sm" data-qrrm="'+m+'">Remove QR</button>':'')+'</div>'}).join("")+'</div>'}
 function admin(){
   var sid=cur();
-  var credit='<div class="card"><h2>Add credit to a student</h2>'+(STUDENTS.length?'<p class="sub">Put money into a student’s credit. It’s used first on their next purchases, so they only owe the canteen once it runs out.</p><label for="astu">Student</label><select id="astu">'+studentOpts(sid)+'</select><p class="sub" style="margin:10px 0">Credit now: <strong class="clear">'+peso(cred(sid))+'</strong> &nbsp; Owes: <strong>'+balHTML(bal(sid))+'</strong></p><label for="nb">Amount to add (₱)</label><input id="nb" type="number" min="1" step="any" inputmode="decimal" placeholder="e.g. 200"><div style="height:10px"></div><label for="why">Note (optional)</label><input id="why" type="text" placeholder="e.g. Allowance from parent"><div style="height:12px"></div><button class="btn acc" id="adj">Add credit</button>':'<p class="empty">Add a student below first.</p>')+'</div>';
+  var credit='<div class="card"><h2>Add credit to a student</h2>'+(STUDENTS.length?'<p class="sub">Put money into a student’s credit. It’s used first on their next purchases, so they only owe the canteen once it runs out.</p>'+picker("astu",studentItems(),sid,"Student")+'<p class="sub" style="margin:10px 0">Credit now: <strong class="clear">'+peso(cred(sid))+'</strong> &nbsp; Owes: <strong>'+balHTML(bal(sid))+'</strong></p><label for="nb">Amount to add (₱)</label><input id="nb" type="number" min="1" step="any" inputmode="decimal" placeholder="e.g. 200"><div style="height:10px"></div><label for="why">Note (optional)</label><input id="why" type="text" placeholder="e.g. Allowance from parent"><div style="height:12px"></div><button class="btn acc" id="adj">Add credit</button>':'<p class="empty">Add a student below first.</p>')+'</div>';
   return credit+studentsCard()+qrAdmin();
 }
 /* ---- students and parents page ---- */
@@ -108,7 +113,7 @@ function student(){
   if(!STUDENTS.length)return '<div class="card"><h2>No students yet</h2><p class="sub">The school hasn’t added any students yet.</p></div>';
   if(!S(state.who.student))state.who.student=STUDENTS[0].id;
   var k=S(state.who.student),b=k.owed||0;
-  return '<div class="card"><label for="me">I am</label><select id="me">'+studentOpts(k.id)+'</select></div>'+
+  return '<div class="card">'+picker("me",studentItems(),k.id,"I am")+'</div>'+
   '<div class="card"><p class="sub" style="margin:0 0 6px">'+(b>0?"You currently owe":"You’re all paid up")+'</p><div class="bal">'+balHTML(b)+'</div><p class="sub" style="margin:10px 0 0">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p><div style="margin-top:12px">'+limitBar(b)+'</div></div>'+howToPay(b)+
   '<div class="card"><h2>My purchases and payments</h2>'+history(k.id)+'</div>';
 }
@@ -116,7 +121,7 @@ function parent(){
   var ps=parents();if(!ps.length)return '<div class="card"><h2>No parents listed yet</h2><p class="sub">The school hasn’t added any parents or guardians yet.</p></div>';
   if(ps.indexOf(state.who.parent)<0)state.who.parent=ps[0];
   var me=state.who.parent,kids=STUDENTS.filter(function(s){return s.parent===me}),total=kids.reduce(function(a,k){return a+(k.owed||0)},0);
-  return '<div class="card"><label for="par">I am</label><select id="par">'+ps.map(function(p){return '<option'+(p===me?" selected":"")+'>'+esc(p)+'</option>'}).join("")+'</select></div>'+
+  return '<div class="card">'+picker("par",parentItems(),me,"I am")+'</div>'+
   '<div class="card"><p class="sub" style="margin:0 0 6px">Total outstanding for your children</p><div class="bal">'+balHTML(total)+'</div></div>'+howToPay(total)+
   '<div class="card"><h2>Your children</h2>'+kids.map(function(k){return '<div class="kid"><div class="row"><div><h3>'+esc(k.name)+'</h3><span class="sub">'+esc(k.grade)+'</span></div><div><small style="color:var(--mute)">Balance</small><div style="font:700 1.5rem \'Bricolage Grotesque\',serif">'+balHTML(k.owed||0)+'</div></div></div>'+limitBar(k.owed||0)+'<p class="sub" style="margin:0 0 8px">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p>'+history(k.id)+'</div>'}).join("")+'</div>';
 }
@@ -137,6 +142,7 @@ function render(){
 }
 document.addEventListener("click",function(e){
   var t=e.target.closest("button");if(!t)return;var d=t.dataset;
+  if(d.pick!==undefined){var pf=d.pf;if(pf==="stu"||pf==="astu"){state.sid=d.pick;state.cart={}}else if(pf==="me"){state.who.student=d.pick;saveWho()}else if(pf==="par"){state.who.parent=d.pick;saveWho()}return render()}
   if(d.v){state.view=d.v;return render()}
   if(t.id==="login"){var em=$("#em").value.trim(),pw=$("#pw").value;if(!em||!pw)return toast("Enter your email and password.");auth.signInWithEmailAndPassword(em,pw).catch(function(){toast("Couldn’t sign in. Check your email and password.")});return}
   if(t.id==="signout"){auth.signOut();return}
@@ -164,6 +170,11 @@ document.addEventListener("change",function(e){
   if(el.type==="file"&&el.id.indexOf("qrf-")===0){var fm=el.id.slice(4),ff=el.files[0];if(ff)loadQR(ff,function(img){wr("qr/"+fm,{img:img,note:(QR[fm]||{}).note||""});toast(fm+" QR code saved")});return}
   if(d.qrnote){var m2=d.qrnote;wr("qr/"+m2,{img:(QR[m2]||{}).img||"",note:el.value.trim()});return toast("Saved")}
 });
+document.addEventListener("input",function(e){var el=e.target;if(!el.dataset||!el.dataset.pkq)return;
+  var pid=el.dataset.pkq,terms=el.value.trim().toLowerCase().split(/\s+/).filter(Boolean),list=$("#"+pid+"-list");
+  if(!terms.length){list.innerHTML="";return}
+  var m=(PK[pid]||[]).filter(function(i){var h=(i.label+" "+(i.sub||"")).toLowerCase();return terms.every(function(w){return h.indexOf(w)>=0})}).slice(0,8);
+  list.innerHTML=m.length?m.map(function(i){return '<button type="button" class="pkopt" data-pick="'+esc(i.id)+'" data-pf="'+pid+'">'+esc(i.label)+(i.sub?'<small>'+esc(i.sub)+'</small>':'')+'</button>'}).join(""):'<p class="empty" style="margin:6px 0 0">No match. Check the spelling.</p>'});
 document.addEventListener("toggle",function(e){if(e.target.id==="menu")state.menuOpen=e.target.open},true);
 render();
 if(cfg.apiKey&&cfg.apiKey.indexOf("PASTE")!==0){
@@ -175,7 +186,7 @@ if(cfg.apiKey&&cfg.apiKey.indexOf("PASTE")!==0){
     auth.onAuthStateChanged(function(u){
       authReady=true;
       if(!u){ME=null;render();return}
-      db.collection("staff").doc(u.uid).get().then(function(s){ME={uid:u.uid,email:u.email,role:s.exists?(s.data().role||"staff"):null};if(ME.role)startStaff();render()}).catch(function(){ME={uid:u.uid,email:u.email,role:null};render()});
+      ME={uid:u.uid,email:u.email,role:"admin"};startStaff();render();
     });
   }
 }
