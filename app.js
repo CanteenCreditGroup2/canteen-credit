@@ -6,12 +6,12 @@ var r2=function(n){return Math.round(n*100)/100};
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function fmt(ts){return new Date(ts||Date.now()).toLocaleDateString("en-PH",{month:"short",day:"numeric"})}
 function toast(m){var t=$("#toast");t.textContent=m;t.classList.add("show");setTimeout(function(){t.classList.remove("show")},2600)}
-var db,auth,ME=null,authReady=false,deferred=false,started=false,connected=false;
-var STUDENTS=[],PAYMENTS=[],PRODUCTS=[],QR={},KIDS={},listening={};
+var db,auth,ME=null,U=null,authReady=false,deferred=false,started=false,connected=false,unsubs=[],MS={},MP={},mine={s:false,p:false},REQS=[],STAFFL=[];
+var STUDENTS=[],PAYMENTS=[],PRODUCTS=[],QR={};
 var state={view:"student",sid:"",who:{student:"",parent:""},cart:{},menuOpen:false};
 try{var w0=JSON.parse(localStorage.getItem("cc-who")||"{}");state.who.student=w0.student||"";state.who.parent=w0.parent||""}catch(e){}
 function saveWho(){try{localStorage.setItem("cc-who",JSON.stringify(state.who))}catch(e){}}
-function S(id){return ROLE==="students"?KIDS[id]:STUDENTS.filter(function(s){return s.id===id})[0]}
+function S(id){return ROLE==="students"?(MS[id]||MP[id]):STUDENTS.filter(function(s){return s.id===id})[0]}
 function bal(id){var s=S(id);return s?s.owed||0:0}
 function cred(id){var s=S(id);return s?s.wallet||0:0}
 function nameOf(id){var s=S(id);return s?s.name:"Former student"}
@@ -71,13 +71,22 @@ function startStaff(){
   var err=function(e){toast(e&&e.code==="permission-denied"?"The database rules don’t allow this. Publish the latest rules from firestore.rules.":"Lost the connection to the records.")};
   db.collection("students").onSnapshot(function(s){STUDENTS=s.docs.map(function(x){var o=x.data();o.id=x.id;return o}).sort(function(a,b){return String(a.name).localeCompare(String(b.name))});connected=true;soft()},err);
   db.collection("payments").orderBy("ts","desc").limit(100).onSnapshot(function(s){PAYMENTS=s.docs.map(function(x){var o=x.data();o.id=x.id;return o}).sort(function(a,b){return b.ts-a.ts});soft()},err);
+  if(ME&&ME.role==="admin"){
+    db.collection("staffRequests").onSnapshot(function(s){REQS=s.docs.map(function(x){var o=x.data();o.id=x.id;return o});soft()},err);
+    db.collection("staff").onSnapshot(function(s){STAFFL=s.docs.map(function(x){var o=x.data();o.id=x.id;return o});soft()},err);
+  }
   db.doc("config/menu").onSnapshot(function(s){PRODUCTS=s.exists&&s.data().items?s.data().items.map(function(p){return{n:p.n,p:p.p}}):[];state.cart={};soft()},err);
 }
-function codeMsg(t,m,c){state.codeMsg={t:t,m:m};state.codeText=c;render()}
-function codes(){try{return JSON.parse(localStorage.getItem("cc-codes")||"[]")}catch(e){return[]}}
-function saveCodes(c){try{localStorage.setItem("cc-codes",JSON.stringify(c))}catch(e){}}
-function watchKid(code){if(listening[code])return;listening[code]=db.collection("students").doc(code).onSnapshot(function(s){if(s.exists){var o=s.data();o.id=code;KIDS[code]=o}else delete KIDS[code];soft()},function(e){toast(e&&e.code==="permission-denied"?"The database rules don’t allow this. Publish the latest rules from firestore.rules.":"Couldn’t load. Check your connection.")})}
-function kidList(){return codes().map(function(c){return KIDS[c]}).filter(Boolean)}
+function note(t,m){state.codeMsg=t?{t:t,m:m}:null;render()}
+function msgHTML(){return state.codeMsg?'<p role="alert" class="'+(state.codeMsg.t==="ok"?"clear":"owe")+'" style="margin:10px 0 0;font-weight:600">'+esc(state.codeMsg.m)+'</p>':''}
+function authErr(e){var c=e&&e.code||"";return /invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)?"Wrong email or password.":c==="auth/email-already-in-use"?"That email already has an account. Tap Sign in instead.":c==="auth/weak-password"?"Choose a password with at least 6 characters.":c==="auth/invalid-email"?"That email address doesn’t look right.":c==="auth/too-many-requests"?"Too many tries. Wait a few minutes and try again.":"Something went wrong. Check your connection and try again."}
+function mineErr(e){toast(e&&e.code==="permission-denied"?"The database rules don’t allow this. Publish the latest rules from firestore.rules.":"Couldn’t load. Check your connection.")}
+function unwatch(){unsubs.forEach(function(u){u()});unsubs=[];MS={};MP={};mine={s:false,p:false}}
+function watchMine(email){unwatch();
+  var go=function(field,map,flag){unsubs.push(db.collection("students").where(field,"==",email).onSnapshot(function(s){var m={};s.docs.forEach(function(x){var o=x.data();o.id=x.id;m[x.id]=o});if(map==="s")MS=m;else MP=m;mine[flag]=true;soft()},mineErr))};
+  go("email","s","s");go("parentEmail","p","p");
+}
+function values(o){return Object.keys(o).map(function(k){return o[k]}).sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
 function loadQR(file,cb){var fr=new FileReader();fr.onload=function(){var im=new Image();im.onload=function(){var s=Math.min(1,500/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);var cx=c.getContext("2d");cx.fillStyle="#fff";cx.fillRect(0,0,c.width,c.height);cx.drawImage(im,0,0,c.width,c.height);cb(c.toDataURL("image/jpeg",0.8))};im.onerror=function(){toast("Couldn’t read that image.")};im.src=fr.result};fr.readAsDataURL(file)}
 /* ---- shared pieces ---- */
 function qrGrid(){var ms=["GCash","Maya"].filter(function(m){return QR[m]&&QR[m].img});if(!ms.length)return '';return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;text-align:center">'+ms.map(function(m){var q=QR[m];return '<div><b>'+m+'</b><img src="'+q.img+'" alt="'+m+' QR code" style="display:block;width:100%;max-width:220px;margin:6px auto;border-radius:12px;background:#fff;padding:8px">'+(q.note?'<small style="color:var(--mute)">'+esc(q.note)+'</small>':'')+'</div>'}).join("")+'</div>'}
@@ -104,44 +113,46 @@ function staff(){
   '<div class="card"><div class="row" style="align-items:center;margin-bottom:10px"><h2 style="margin:0">'+esc(nameOf(sid))+'’s history</h2><button class="btn sm" id="undo"'+((S(sid).log||[]).length?"":" disabled")+'>Undo last entry</button></div>'+history(sid)+'</div>'+menuCard();
 }
 /* ---- admin page ---- */
-function studentsCard(){return '<div class="card"><h2>Students and parents</h2><p class="sub">Each student has a login code. Give it to the student and to the parent. They type it on the students page and see only that student’s balance. Parents with more than one child enter each child’s code. Keep the codes private.</p>'+STUDENTS.map(function(s){return '<div style="border-top:1px solid var(--line);padding:10px 0"><div class="srow"><input data-sn="'+s.id+'" value="'+esc(s.name)+'" aria-label="Student name"><input data-sg="'+s.id+'" value="'+esc(s.grade)+'" aria-label="Grade"><input data-sp="'+s.id+'" value="'+esc(s.parent)+'" aria-label="Parent or guardian"><button class="btn sm" data-sdel="'+s.id+'" aria-label="Remove '+esc(s.name)+'">Remove</button></div><small style="color:var(--mute)">Login code: </small><span class="code">'+esc(s.id)+'</span></div>'}).join("")+'<div class="srow" style="margin-top:14px"><input id="sn" placeholder="Student name"><input id="sg" placeholder="Grade"><input id="sp" placeholder="Parent name (optional)"><button class="btn acc sm" id="sadd">Add student</button></div></div>'}
+function studentsCard(){return '<div class="card"><h2>Students and parents</h2><p class="sub">Students and parents sign in with their own email. Type the same email address here that they will use to create their account. A parent with more than one child uses the same parent email for each child.</p>'+STUDENTS.map(function(s){return '<div style="border-top:1px solid var(--line);padding:12px 0"><div class="sgrid"><input data-sn="'+s.id+'" value="'+esc(s.name)+'" aria-label="Student name" placeholder="Student name"><input data-sg="'+s.id+'" value="'+esc(s.grade)+'" aria-label="Grade" placeholder="Grade"><input data-se="'+s.id+'" type="email" value="'+esc(s.email)+'" aria-label="Student email" placeholder="Student email"><input data-sp="'+s.id+'" value="'+esc(s.parent)+'" aria-label="Parent name" placeholder="Parent name"><input data-spe="'+s.id+'" type="email" value="'+esc(s.parentEmail)+'" aria-label="Parent email" placeholder="Parent email"><button class="btn sm" data-sdel="'+s.id+'" aria-label="Remove '+esc(s.name)+'">Remove</button></div></div>'}).join("")+'<div style="border-top:1px solid var(--line);padding-top:14px;margin-top:6px"><b>Add a student</b><div class="sgrid" style="margin-top:8px"><input id="sn" placeholder="Student name"><input id="sg" placeholder="Grade"><input id="se" type="email" placeholder="Student email"><input id="sp" placeholder="Parent name"><input id="spe" type="email" placeholder="Parent email"><button class="btn acc sm" id="sadd">Add student</button></div></div></div>'}
+function staffCard(){return '<div class="card"><h2>Canteen staff accounts</h2>'+(REQS.length?'<p class="sub" style="margin:0 0 6px">Waiting for approval</p>'+REQS.map(function(r){return '<div class="row" style="align-items:center;padding:8px 0;border-top:1px solid var(--line)"><b>'+esc(r.email)+'</b><div style="display:flex;gap:6px"><button class="btn acc sm" data-appr="'+r.id+'" data-em="'+esc(r.email)+'">Approve</button><button class="btn sm" data-rej="'+r.id+'">Reject</button></div></div>'}).join(""):'<p class="empty">No one is waiting for approval.</p>')+(STAFFL.length?'<p class="sub" style="margin:12px 0 6px">Approved</p>'+STAFFL.map(function(r){return '<div class="row" style="align-items:center;padding:8px 0;border-top:1px solid var(--line)"><span>'+esc(r.email||r.id)+' <small style="color:var(--mute)">('+esc(r.role||"staff")+')</small></span>'+(ME&&r.id===ME.uid?'':'<button class="btn sm" data-rmstaff="'+r.id+'">Remove</button>')+'</div>'}).join(""):'')+'<p class="sub" style="margin-top:12px">To add staff: add their account in Firebase under Authentication, Users. Then they open the staff page, sign in, and tap Request access. Approve them here.</p></div>'}
 function qrAdmin(){return '<div class="card"><h2>Online payment QR codes</h2><p class="sub">Upload the canteen’s own QR code from the GCash or Maya app. Students, parents and staff see it when they need to pay.</p>'+["GCash","Maya"].map(function(m){var q=QR[m]||{};return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+m+'</b>'+(q.img?'<div style="margin:8px 0"><img src="'+q.img+'" alt="'+m+' QR code" style="width:140px;border-radius:10px;background:#fff;padding:6px"></div>':'<p class="empty">No QR code yet.</p>')+'<label for="qrf-'+m+'">'+(q.img?'Replace QR image':'Upload QR image')+'</label><input id="qrf-'+m+'" type="file" accept="image/*"><div style="height:8px"></div><label for="qrn-'+m+'">Account name or number (shown to payers)</label><input id="qrn-'+m+'" data-qrnote="'+m+'" value="'+esc(q.note||"")+'" placeholder="e.g. Rosa D., 0917 123 4567">'+(q.img?'<div style="height:8px"></div><button class="btn sm" data-qrrm="'+m+'">Remove QR</button>':'')+'</div>'}).join("")+'</div>'}
 function admin(){
   var sid=cur();
   var credit='<div class="card"><h2>Add credit to a student</h2>'+(STUDENTS.length?'<p class="sub">Put money into a student’s credit. It’s used first on their next purchases, so they only owe the canteen once it runs out.</p>'+picker("astu",studentItems(),sid,"Student")+'<p class="sub" style="margin:10px 0">Credit now: <strong class="clear">'+peso(cred(sid))+'</strong> &nbsp; Owes: <strong>'+balHTML(bal(sid))+'</strong></p><label for="nb">Amount to add (₱)</label><input id="nb" type="number" min="1" step="any" inputmode="decimal" placeholder="e.g. 200"><div style="height:10px"></div><label for="why">Note (optional)</label><input id="why" type="text" placeholder="e.g. Allowance from parent"><div style="height:12px"></div><button class="btn acc" id="adj">Add credit</button>':'<p class="empty">Add a student below first.</p>')+'</div>';
-  return credit+studentsCard()+qrAdmin();
+  return credit+studentsCard()+staffCard()+qrAdmin();
 }
 /* ---- students and parents page ---- */
-function codeCard(first){return '<div class="card"><h2>'+(first?'Log in':'Add another child')+'</h2><p class="sub">'+(first?'Type the login code the school gave you. You will only see your own balance.':'Parents with more than one child can add each child’s code.')+'</p><label for="code">Login code</label><input id="code" autocapitalize="characters" autocomplete="off" placeholder="e.g. K7M2QX9A" value="'+esc(state.codeText||"")+'"><div style="height:10px"></div><button class="btn acc" id="addcode">'+(first?'Log in':'Add')+'</button>'+(state.codeMsg?'<p role="alert" class="'+(state.codeMsg.t==="ok"?"clear":"owe")+'" style="margin:10px 0 0;font-weight:600">'+esc(state.codeMsg.m)+'</p>':'')+'</div>'}
-function logoutRow(){return '<div style="margin-top:8px"><button class="btn sm" id="logout">Log out</button></div>'}
+function authCard(){return '<div class="card"><h2>Sign in</h2><p class="sub">Use the email address the school has for you. New here? Tap Create account with that same email.</p><label for="em">Email</label><input id="em" type="email" autocomplete="username" value="'+esc(state.emailText||"")+'"><div style="height:10px"></div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><div style="height:12px"></div><button class="btn acc" id="login">Sign in</button><div style="height:8px"></div><button class="btn" id="signup">Create account</button><div style="height:8px"></div><button class="btn sm" id="reset">Forgot password</button>'+msgHTML()+'</div>'}
+function verifyCard(){return '<div class="card"><h2>Verify your email</h2><p class="sub">We sent a link to <b>'+esc(U.email)+'</b>. Open it, then tap the button below. Check your spam folder if you can’t find it.</p><button class="btn acc" id="verified">I’ve verified my email</button><div style="height:8px"></div><button class="btn" id="resend">Send the email again</button>'+msgHTML()+'</div>'+logoutRow()}
+function logoutRow(){return '<div style="margin-top:8px"><button class="btn sm" id="logout">Sign out</button></div>'}
+function noLink(other){return '<div class="card"><h2>No student linked yet</h2><p class="sub">Your email <b>'+esc(U.email)+'</b> isn’t linked to a student. Ask the school to add this email address, then refresh.'+(other?' You are listed as a parent, so open the Parent tab.':'')+'</p></div>'+logoutRow()}
+function gate(map,flag,other){if(!U)return authCard();if(!U.emailVerified)return verifyCard();if(!mine[flag])return '<p class="empty">Loading…</p>'+logoutRow();if(!Object.keys(map).length)return noLink(other);return null}
 function student(){
-  if(!codes().length)return codeCard(true);
-  var kids=kidList();if(!kids.length)return '<p class="empty">Loading…</p>'+logoutRow();
-  if(!KIDS[state.who.student])state.who.student=kids[0].id;
-  var k=KIDS[state.who.student],b=k.owed||0;
+  var g=gate(MS,"s",Object.keys(MP).length>0);if(g)return g;
+  var kids=values(MS);if(!MS[state.who.student])state.who.student=kids[0].id;
+  var k=MS[state.who.student],b=k.owed||0;
   return (kids.length>1?'<div class="card"><label for="me">I am</label><select id="me">'+kids.map(function(x){return '<option value="'+x.id+'"'+(x.id===k.id?" selected":"")+'>'+esc(x.name)+'</option>'}).join("")+'</select></div>':'')+
   '<div class="card"><p class="sub" style="margin:0 0 6px">'+esc(k.name)+'</p><p class="sub" style="margin:0 0 6px">'+(b>0?"You currently owe":"You’re all paid up")+'</p><div class="bal">'+balHTML(b)+'</div><p class="sub" style="margin:10px 0 0">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p><div style="margin-top:12px">'+limitBar(b)+'</div></div>'+howToPay(b)+
   '<div class="card"><h2>My purchases and payments</h2>'+history(k.id)+'</div>'+logoutRow();
 }
 function parent(){
-  if(!codes().length)return codeCard(true);
-  var kids=kidList();if(!kids.length)return '<p class="empty">Loading…</p>'+logoutRow();
-  var total=kids.reduce(function(a,k){return a+(k.owed||0)},0);
+  var g=gate(MP,"p",Object.keys(MS).length>0);if(g)return g;
+  var kids=values(MP),total=kids.reduce(function(a,k){return a+(k.owed||0)},0);
   return '<div class="card"><p class="sub" style="margin:0 0 6px">Total outstanding for your children</p><div class="bal">'+balHTML(total)+'</div></div>'+howToPay(total)+
-  '<div class="card"><h2>Your children</h2>'+kids.map(function(k){return '<div class="kid"><div class="row"><div><h3>'+esc(k.name)+'</h3><span class="sub">'+esc(k.grade)+'</span></div><div><small style="color:var(--mute)">Balance</small><div style="font:700 1.5rem \'Bricolage Grotesque\',serif">'+balHTML(k.owed||0)+'</div></div></div>'+limitBar(k.owed||0)+'<p class="sub" style="margin:0 0 8px">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p>'+history(k.id)+'<button class="btn sm" data-forget="'+k.id+'" style="margin-top:10px">Remove this child</button></div>'}).join("")+'</div>'+codeCard(false)+logoutRow();
+  '<div class="card"><h2>Your children</h2>'+kids.map(function(k){return '<div class="kid"><div class="row"><div><h3>'+esc(k.name)+'</h3><span class="sub">'+esc(k.grade)+'</span></div><div><small style="color:var(--mute)">Balance</small><div style="font:700 1.5rem \'Bricolage Grotesque\',serif">'+balHTML(k.owed||0)+'</div></div></div>'+limitBar(k.owed||0)+'<p class="sub" style="margin:0 0 8px">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p>'+history(k.id)+'</div>'}).join("")+'</div>'+logoutRow();
 }
 /* ---- page ---- */
-function loginCard(){return '<div class="card"><h2>Sign in</h2><label for="em">Email</label><input id="em" type="email" autocomplete="username"><div style="height:10px"></div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><div style="height:12px"></div><button class="btn acc" id="login">Sign in</button></div>'}
+function loginCard(){return '<div class="card"><h2>Sign in</h2><label for="em">Email</label><input id="em" type="email" autocomplete="username" value="'+esc(state.emailText||"")+'"><div style="height:10px"></div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><div style="height:12px"></div><button class="btn acc" id="login">Sign in</button>'+msgHTML()+'</div>'}
 function signout(){return '<div style="margin-top:8px"><button class="btn sm" id="signout">Sign out</button> <a href="index.html" style="margin-left:10px">Home</a></div>'}
 function render(){
   var tb=$("#tabs"),app=$("#app");
   $("#sub").textContent=ROLE==="staff"?"Record purchases and payments, and see who owes the canteen.":ROLE==="admin"?"Add credit, manage students and set up online payments.":"See what is owed, what was paid, and how to pay.";
   if(ROLE==="students"){tb.style.display="flex";tb.innerHTML='<button role="tab" data-v="student" aria-selected="'+(state.view==="student")+'">Student</button><button role="tab" data-v="parent" aria-selected="'+(state.view==="parent")+'">Parent</button>'}else tb.style.display="none";
   if(!cfg.apiKey||cfg.apiKey.indexOf("PASTE")===0){app.innerHTML='<div class="card"><h2>Almost there</h2><p class="sub">Open firebase-config.js and paste in your Firebase settings. The README explains how.</p></div>';return}
-  if(ROLE==="students"){app.innerHTML=state.view==="parent"?parent():student();return}
+  if(ROLE==="students"){app.innerHTML=!authReady?'<p class="empty">Loading…</p>':state.view==="parent"?parent():student();return}
   if(!authReady){app.innerHTML='<p class="empty">Loading…</p>';return}
   if(!ME){app.innerHTML=loginCard();return}
-  if(!ME.role){app.innerHTML='<div class="card"><h2>Waiting for approval</h2><p class="sub">You’re signed in as '+esc(ME.email)+', but this account hasn’t been approved yet. Ask the admin to add it.</p></div>'+signout();return}
+  if(!ME.role){app.innerHTML='<div class="card"><h2>Waiting for approval</h2><p class="sub">This account ('+esc(ME.email)+') isn’t set up as canteen staff yet. Tap Request access, and the admin will see your request on the admin page. After it’s approved, sign out and sign in again.</p><button class="btn acc" id="reqaccess">Request access</button>'+msgHTML()+'</div>'+signout();return}
   if(ROLE==="admin"&&ME.role!=="admin"){app.innerHTML='<div class="card"><h2>Admins only</h2><p class="sub">This page is for the admin. Use the canteen staff page instead.</p></div>'+signout();return}
   app.innerHTML=(connected?(ROLE==="staff"?staff():admin()):'<p class="empty">Loading records…</p>')+signout();
 }
@@ -149,11 +160,17 @@ document.addEventListener("click",function(e){
   var t=e.target.closest("button");if(!t)return;var d=t.dataset;
   if(d.pick!==undefined){var pf=d.pf;if(pf==="stu"||pf==="astu"){state.sid=d.pick;state.cart={}}else if(pf==="me"){state.who.student=d.pick;saveWho()}else if(pf==="par"){state.who.parent=d.pick;saveWho()}return render()}
   if(d.v){state.view=d.v;return render()}
-  if(t.id==="login"){var em=$("#em").value.trim(),pw=$("#pw").value;if(!em||!pw)return toast("Enter your email and password.");auth.signInWithEmailAndPassword(em,pw).catch(function(){toast("Couldn’t sign in. Check your email and password.")});return}
+  if(t.id==="login"){var em=$("#em").value.trim(),pw=$("#pw").value;state.emailText=em;if(!em||!pw)return note("err","Enter your email and password.");state.codeMsg=null;auth.signInWithEmailAndPassword(em,pw).catch(function(e){note("err",authErr(e))});return}
+  if(t.id==="signup"){var e1=$("#em").value.trim(),p1=$("#pw").value;state.emailText=e1;if(!e1||!p1)return note("err","Enter your email and a password.");auth.createUserWithEmailAndPassword(e1,p1).then(function(c){return c.user.sendEmailVerification()}).catch(function(e){note("err",authErr(e))});return}
+  if(t.id==="reset"){var e2=$("#em").value.trim();state.emailText=e2;if(!e2)return note("err","Type your email first, then tap Forgot password.");auth.sendPasswordResetEmail(e2).then(function(){note("ok","We sent a password reset link to "+e2+".")}).catch(function(e){note("err",authErr(e))});return}
+  if(t.id==="resend"){U.sendEmailVerification().then(function(){note("ok","Sent again. Check your inbox and spam folder.")}).catch(function(e){note("err",authErr(e))});return}
+  if(t.id==="verified"){auth.currentUser.reload().then(function(){return auth.currentUser.getIdToken(true)}).then(function(){U=auth.currentUser;if(U.emailVerified){state.codeMsg=null;watchMine(U.email);render()}else note("err","Not verified yet. Open the link in the email first, then try again.")}).catch(function(e){note("err",authErr(e))});return}
+  if(t.id==="logout"){auth.signOut();return}
+  if(t.id==="reqaccess"){db.collection("staffRequests").doc(ME.uid).set({email:ME.email,ts:Date.now()}).then(function(){note("ok","Request sent. Ask the admin to approve it.")}).catch(fail);return}
+  if(d.appr){var ae=d.em;db.collection("staff").doc(d.appr).set({role:"staff",email:ae}).then(function(){return db.collection("staffRequests").doc(d.appr).delete()}).then(function(){toast("Approved "+ae)}).catch(fail);return}
+  if(d.rej){db.collection("staffRequests").doc(d.rej).delete().catch(fail);return}
+  if(d.rmstaff){db.collection("staff").doc(d.rmstaff).delete().then(function(){toast("Removed")}).catch(fail);return}
   if(t.id==="signout"){auth.signOut();return}
-  if(t.id==="addcode"){var c=$("#code").value.trim().toUpperCase();if(!c)return codeMsg("err","Enter your login code.","");db.collection("students").doc(c).get().then(function(s){if(!s.exists)return codeMsg("err","That code wasn’t found. Check it and try again.",c);var l=codes();if(l.indexOf(c)<0)l.push(c);saveCodes(l);watchKid(c);state.who.student=c;codeMsg("ok","Logged in as "+s.data().name+".","")}).catch(function(){codeMsg("err","Couldn’t check that code. Try again.",c)});return}
-  if(d.forget){saveCodes(codes().filter(function(c){return c!==d.forget}));if(listening[d.forget])listening[d.forget]();delete listening[d.forget];delete KIDS[d.forget];return render()}
-  if(t.id==="logout"){Object.keys(listening).forEach(function(c){listening[c]()});listening={};KIDS={};saveCodes([]);state.who.student="";state.codeMsg=null;state.codeText="";return render()}
   if(d.p!==undefined){state.cart[d.p]=(state.cart[d.p]||0)+1;return render()}
   if(d.m!==undefined){state.cart[d.m]=Math.max(0,(state.cart[d.m]||0)-1);return render()}
   if(t.id==="sale"||t.id==="buy"){var tot=cartTotal();if(!tot)return;var sid=cur(),items=cartItems(),paid=t.id==="sale";state.cart={};render();record(sid,paid?"sale":"purchase",items,tot).then(function(){toast(paid?"Paid and recorded: "+peso(tot):"Purchase recorded: "+peso(tot))});return}
@@ -163,7 +180,7 @@ document.addEventListener("click",function(e){
   if(d.del!==undefined){var gone=PRODUCTS.splice(+d.del,1)[0];state.cart={};state.menuOpen=true;saveMenu();render();return toast("Removed "+gone.n)}
   if(t.id==="addprod"){var nn=$("#newn").value.trim(),np=parseFloat($("#newp").value);if(!nn)return toast("Enter the item name.");if(!(np>=0))return toast("Enter a price.");PRODUCTS.push({n:nn,p:np});state.cart={};state.menuOpen=true;saveMenu();render();return toast("Added "+nn)}
   if(d.sdel){var sd=S(d.sdel);if(!sd)return;if(bal(sd.id)>0)return toast(sd.name+" still owes "+peso(bal(sd.id))+". Record the payment first.");db.collection("students").doc(sd.id).delete().then(function(){toast("Removed "+sd.name)}).catch(fail);return}
-  if(t.id==="sadd"){var a1=$("#sn").value.trim(),a2=$("#sg").value.trim(),a3=$("#sp").value.trim();if(!a1)return toast("Enter the student’s name.");var code=genCode();db.collection("students").doc(code).set({name:a1,grade:a2,parent:a3,owed:0,wallet:0,log:[]}).then(function(){toast("Added "+a1)}).catch(fail);return}
+  if(t.id==="sadd"){var a1=$("#sn").value.trim(),a2=$("#sg").value.trim(),a3=$("#sp").value.trim(),a4=$("#se").value.trim().toLowerCase(),a5=$("#spe").value.trim().toLowerCase();if(!a1)return toast("Enter the student’s name.");db.collection("students").doc(genCode()).set({name:a1,grade:a2,parent:a3,email:a4,parentEmail:a5,owed:0,wallet:0,log:[]}).then(function(){toast("Added "+a1)}).catch(fail);return}
   if(d.qrrm){var qm=d.qrrm;wr("qr/"+qm,{img:"",note:(QR[qm]||{}).note||""});return toast(qm+" QR code removed")}
 });
 document.addEventListener("change",function(e){
@@ -173,8 +190,8 @@ document.addEventListener("change",function(e){
   if(el.id==="par"){state.who.parent=el.value;saveWho();return render()}
   if(d.pn!==undefined){var nm=el.value.trim();if(!nm){toast("The name can’t be empty.");return render()}PRODUCTS[+d.pn].n=nm;saveMenu();return toast("Menu updated")}
   if(d.pp!==undefined){var pv=parseFloat(el.value);if(!(pv>=0)){toast("Enter a valid price.");return render()}PRODUCTS[+d.pp].p=pv;saveMenu();return toast("Price updated")}
-  var sf=d.sn!==undefined?["name",d.sn]:d.sg!==undefined?["grade",d.sg]:d.sp!==undefined?["parent",d.sp]:null;
-  if(sf){var v=el.value.trim();if(sf[0]==="name"&&!v){toast("The name can’t be empty.");return render()}var u={};u[sf[0]]=v;db.collection("students").doc(sf[1]).update(u).then(function(){toast("Saved")}).catch(fail);return}
+  var sf=d.sn!==undefined?["name",d.sn]:d.sg!==undefined?["grade",d.sg]:d.sp!==undefined?["parent",d.sp]:d.se!==undefined?["email",d.se]:d.spe!==undefined?["parentEmail",d.spe]:null;
+  if(sf){var v=el.value.trim();if(sf[0]==="email"||sf[0]==="parentEmail")v=v.toLowerCase();if(sf[0]==="name"&&!v){toast("The name can’t be empty.");return render()}var u={};u[sf[0]]=v;db.collection("students").doc(sf[1]).update(u).then(function(){toast("Saved")}).catch(fail);return}
   if(el.type==="file"&&el.id.indexOf("qrf-")===0){var fm=el.id.slice(4),ff=el.files[0];if(ff)loadQR(ff,function(img){wr("qr/"+fm,{img:img,note:(QR[fm]||{}).note||""});toast(fm+" QR code saved")});return}
   if(d.qrnote){var m2=d.qrnote;wr("qr/"+m2,{img:(QR[m2]||{}).img||"",note:el.value.trim()});return toast("Saved")}
 });
@@ -188,14 +205,12 @@ render();
 if(cfg.apiKey&&cfg.apiKey.indexOf("PASTE")!==0){
   firebase.initializeApp(cfg);db=firebase.firestore();
   listenQR();
-  if(ROLE==="students"){codes().forEach(watchKid);render()}
-  else{
-    auth=firebase.auth();
-    auth.onAuthStateChanged(function(u){
-      authReady=true;
-      if(!u){ME=null;render();return}
-      ME={uid:u.uid,email:u.email,role:"admin"};startStaff();render();
-    });
-  }
+  auth=firebase.auth();
+  auth.onAuthStateChanged(function(u){
+    authReady=true;U=u;state.codeMsg=null;
+    if(ROLE==="students"){unwatch();if(u&&u.emailVerified)watchMine(u.email);render();return}
+    if(!u){ME=null;render();return}
+    db.collection("staff").doc(u.uid).get().then(function(sd){ME={uid:u.uid,email:u.email,role:sd.exists?(sd.data().role||"staff"):null};if(ME.role)startStaff();render()}).catch(function(){ME={uid:u.uid,email:u.email,role:null};render()});
+  });
 }
 })();

@@ -1,30 +1,53 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Signed in means one of the staff or admin accounts you created in Firebase.
-    // (Keep "Enable create (sign-up)" switched off in Authentication, Settings.)
-    function signedIn() {
-      return request.auth != null;
+    function isStaff() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+    function isAdmin() {
+      return isStaff() &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'admin';
+    }
+    // A student or parent whose verified email matches the student's record.
+    function mine() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        (resource.data.email == request.auth.token.email ||
+         resource.data.parentEmail == request.auth.token.email);
     }
 
-    // One document per student. The document ID is the student's secret login code.
-    // Someone who knows a code can read that one student, but nobody can list them all.
-    match /students/{code} {
-      allow get: if true;
-      allow list, create, update, delete: if signedIn();
+    // Approved canteen staff and admins.
+    match /staff/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // Someone asking to be approved as staff. The admin approves or rejects.
+    match /staffRequests/{uid} {
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow read, delete: if isAdmin();
+    }
+
+    // Staff see every student. A student or parent sees only their own record.
+    match /students/{id} {
+      allow read: if isStaff() || mine();
+      allow update: if isStaff();
+      allow create, delete: if isAdmin();
     }
 
     match /payments/{id} {
-      allow read, create, delete: if signedIn();
+      allow read, create, delete: if isStaff();
     }
 
     match /config/{doc} {
-      allow read, write: if signedIn();
+      allow read, write: if isStaff();
     }
 
+    // QR codes are shown to students and parents so they can pay.
     match /qr/{doc} {
       allow read: if true;
-      allow write: if signedIn();
+      allow write: if isStaff();
     }
   }
 }
