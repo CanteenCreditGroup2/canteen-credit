@@ -7,11 +7,11 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return
 function fmt(ts){return new Date(ts||Date.now()).toLocaleDateString("en-PH",{month:"short",day:"numeric"})}
 function toast(m){var t=$("#toast");t.textContent=m;t.classList.add("show");setTimeout(function(){t.classList.remove("show")},2600)}
 var db,auth,ME=null,authReady=false,deferred=false,started=false,connected=false;
-var STUDENTS=[],PAYMENTS=[],PRODUCTS=[],QR={},loadErr=false;
+var STUDENTS=[],PAYMENTS=[],PRODUCTS=[],QR={},KIDS={},listening={};
 var state={view:"student",sid:"",who:{student:"",parent:""},cart:{},menuOpen:false};
 try{var w0=JSON.parse(localStorage.getItem("cc-who")||"{}");state.who.student=w0.student||"";state.who.parent=w0.parent||""}catch(e){}
 function saveWho(){try{localStorage.setItem("cc-who",JSON.stringify(state.who))}catch(e){}}
-function S(id){return STUDENTS.filter(function(s){return s.id===id})[0]}
+function S(id){return ROLE==="students"?KIDS[id]:STUDENTS.filter(function(s){return s.id===id})[0]}
 function bal(id){var s=S(id);return s?s.owed||0:0}
 function cred(id){var s=S(id);return s?s.wallet||0:0}
 function nameOf(id){var s=S(id);return s?s.name:"Former student"}
@@ -68,13 +68,16 @@ document.addEventListener("focusout",function(){if(!deferred)return;setTimeout(f
 function listenQR(){db.collection("qr").onSnapshot(function(s){QR={};s.docs.forEach(function(x){QR[x.id]=x.data()});soft()},function(){})}
 function startStaff(){
   if(started)return;started=true;
-  var err=function(){toast("Lost the connection to the records.")};
+  var err=function(e){toast(e&&e.code==="permission-denied"?"The database rules don’t allow this. Publish the latest rules from firestore.rules.":"Lost the connection to the records.")};
   db.collection("students").onSnapshot(function(s){STUDENTS=s.docs.map(function(x){var o=x.data();o.id=x.id;return o}).sort(function(a,b){return String(a.name).localeCompare(String(b.name))});connected=true;soft()},err);
   db.collection("payments").orderBy("ts","desc").limit(100).onSnapshot(function(s){PAYMENTS=s.docs.map(function(x){var o=x.data();o.id=x.id;return o}).sort(function(a,b){return b.ts-a.ts});soft()},err);
   db.doc("config/menu").onSnapshot(function(s){PRODUCTS=s.exists&&s.data().items?s.data().items.map(function(p){return{n:p.n,p:p.p}}):[];state.cart={};soft()},err);
 }
-function startPublic(){db.collection("students").onSnapshot(function(s){STUDENTS=s.docs.map(function(x){var o=x.data();o.id=x.id;return o}).sort(function(a,b){return String(a.name).localeCompare(String(b.name))});connected=true;loadErr=false;soft()},function(){loadErr=true;soft()})}
-function parents(){var o={};STUDENTS.forEach(function(s){if(s.parent)o[s.parent]=1});return Object.keys(o).sort()}
+function codeMsg(t,m,c){state.codeMsg={t:t,m:m};state.codeText=c;render()}
+function codes(){try{return JSON.parse(localStorage.getItem("cc-codes")||"[]")}catch(e){return[]}}
+function saveCodes(c){try{localStorage.setItem("cc-codes",JSON.stringify(c))}catch(e){}}
+function watchKid(code){if(listening[code])return;listening[code]=db.collection("students").doc(code).onSnapshot(function(s){if(s.exists){var o=s.data();o.id=code;KIDS[code]=o}else delete KIDS[code];soft()},function(e){toast(e&&e.code==="permission-denied"?"The database rules don’t allow this. Publish the latest rules from firestore.rules.":"Couldn’t load. Check your connection.")})}
+function kidList(){return codes().map(function(c){return KIDS[c]}).filter(Boolean)}
 function loadQR(file,cb){var fr=new FileReader();fr.onload=function(){var im=new Image();im.onload=function(){var s=Math.min(1,500/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);var cx=c.getContext("2d");cx.fillStyle="#fff";cx.fillRect(0,0,c.width,c.height);cx.drawImage(im,0,0,c.width,c.height);cb(c.toDataURL("image/jpeg",0.8))};im.onerror=function(){toast("Couldn’t read that image.")};im.src=fr.result};fr.readAsDataURL(file)}
 /* ---- shared pieces ---- */
 function qrGrid(){var ms=["GCash","Maya"].filter(function(m){return QR[m]&&QR[m].img});if(!ms.length)return '';return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;text-align:center">'+ms.map(function(m){var q=QR[m];return '<div><b>'+m+'</b><img src="'+q.img+'" alt="'+m+' QR code" style="display:block;width:100%;max-width:220px;margin:6px auto;border-radius:12px;background:#fff;padding:8px">'+(q.note?'<small style="color:var(--mute)">'+esc(q.note)+'</small>':'')+'</div>'}).join("")+'</div>'}
@@ -101,7 +104,7 @@ function staff(){
   '<div class="card"><div class="row" style="align-items:center;margin-bottom:10px"><h2 style="margin:0">'+esc(nameOf(sid))+'’s history</h2><button class="btn sm" id="undo"'+((S(sid).log||[]).length?"":" disabled")+'>Undo last entry</button></div>'+history(sid)+'</div>'+menuCard();
 }
 /* ---- admin page ---- */
-function studentsCard(){return '<div class="card"><h2>Students and parents</h2><p class="sub">Students and parents pick their own name from a list on the students page, and a parent sees every student listed under their name. Spell the parent’s name the same way each time. Anyone who opens the students page can see every student’s balance.</p>'+STUDENTS.map(function(s){return '<div style="border-top:1px solid var(--line);padding:10px 0"><div class="srow"><input data-sn="'+s.id+'" value="'+esc(s.name)+'" aria-label="Student name"><input data-sg="'+s.id+'" value="'+esc(s.grade)+'" aria-label="Grade"><input data-sp="'+s.id+'" value="'+esc(s.parent)+'" aria-label="Parent or guardian"><button class="btn sm" data-sdel="'+s.id+'" aria-label="Remove '+esc(s.name)+'">Remove</button></div></div>'}).join("")+'<div class="srow" style="margin-top:14px"><input id="sn" placeholder="Student name"><input id="sg" placeholder="Grade"><input id="sp" placeholder="Parent name"><button class="btn acc sm" id="sadd">Add student</button></div></div>'}
+function studentsCard(){return '<div class="card"><h2>Students and parents</h2><p class="sub">Each student has a login code. Give it to the student and to the parent. They type it on the students page and see only that student’s balance. Parents with more than one child enter each child’s code. Keep the codes private.</p>'+STUDENTS.map(function(s){return '<div style="border-top:1px solid var(--line);padding:10px 0"><div class="srow"><input data-sn="'+s.id+'" value="'+esc(s.name)+'" aria-label="Student name"><input data-sg="'+s.id+'" value="'+esc(s.grade)+'" aria-label="Grade"><input data-sp="'+s.id+'" value="'+esc(s.parent)+'" aria-label="Parent or guardian"><button class="btn sm" data-sdel="'+s.id+'" aria-label="Remove '+esc(s.name)+'">Remove</button></div><small style="color:var(--mute)">Login code: </small><span class="code">'+esc(s.id)+'</span></div>'}).join("")+'<div class="srow" style="margin-top:14px"><input id="sn" placeholder="Student name"><input id="sg" placeholder="Grade"><input id="sp" placeholder="Parent name (optional)"><button class="btn acc sm" id="sadd">Add student</button></div></div>'}
 function qrAdmin(){return '<div class="card"><h2>Online payment QR codes</h2><p class="sub">Upload the canteen’s own QR code from the GCash or Maya app. Students, parents and staff see it when they need to pay.</p>'+["GCash","Maya"].map(function(m){var q=QR[m]||{};return '<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+m+'</b>'+(q.img?'<div style="margin:8px 0"><img src="'+q.img+'" alt="'+m+' QR code" style="width:140px;border-radius:10px;background:#fff;padding:6px"></div>':'<p class="empty">No QR code yet.</p>')+'<label for="qrf-'+m+'">'+(q.img?'Replace QR image':'Upload QR image')+'</label><input id="qrf-'+m+'" type="file" accept="image/*"><div style="height:8px"></div><label for="qrn-'+m+'">Account name or number (shown to payers)</label><input id="qrn-'+m+'" data-qrnote="'+m+'" value="'+esc(q.note||"")+'" placeholder="e.g. Rosa D., 0917 123 4567">'+(q.img?'<div style="height:8px"></div><button class="btn sm" data-qrrm="'+m+'">Remove QR</button>':'')+'</div>'}).join("")+'</div>'}
 function admin(){
   var sid=cur();
@@ -109,21 +112,23 @@ function admin(){
   return credit+studentsCard()+qrAdmin();
 }
 /* ---- students and parents page ---- */
+function codeCard(first){return '<div class="card"><h2>'+(first?'Log in':'Add another child')+'</h2><p class="sub">'+(first?'Type the login code the school gave you. You will only see your own balance.':'Parents with more than one child can add each child’s code.')+'</p><label for="code">Login code</label><input id="code" autocapitalize="characters" autocomplete="off" placeholder="e.g. K7M2QX9A" value="'+esc(state.codeText||"")+'"><div style="height:10px"></div><button class="btn acc" id="addcode">'+(first?'Log in':'Add')+'</button>'+(state.codeMsg?'<p role="alert" class="'+(state.codeMsg.t==="ok"?"clear":"owe")+'" style="margin:10px 0 0;font-weight:600">'+esc(state.codeMsg.m)+'</p>':'')+'</div>'}
+function logoutRow(){return '<div style="margin-top:8px"><button class="btn sm" id="logout">Log out</button></div>'}
 function student(){
-  if(!STUDENTS.length)return '<div class="card"><h2>No students yet</h2><p class="sub">The school hasn’t added any students yet.</p></div>';
-  if(!S(state.who.student))state.who.student=STUDENTS[0].id;
-  var k=S(state.who.student),b=k.owed||0;
-  return '<div class="card">'+picker("me",studentItems(),k.id,"I am")+'</div>'+
-  '<div class="card"><p class="sub" style="margin:0 0 6px">'+(b>0?"You currently owe":"You’re all paid up")+'</p><div class="bal">'+balHTML(b)+'</div><p class="sub" style="margin:10px 0 0">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p><div style="margin-top:12px">'+limitBar(b)+'</div></div>'+howToPay(b)+
-  '<div class="card"><h2>My purchases and payments</h2>'+history(k.id)+'</div>';
+  if(!codes().length)return codeCard(true);
+  var kids=kidList();if(!kids.length)return '<p class="empty">Loading…</p>'+logoutRow();
+  if(!KIDS[state.who.student])state.who.student=kids[0].id;
+  var k=KIDS[state.who.student],b=k.owed||0;
+  return (kids.length>1?'<div class="card"><label for="me">I am</label><select id="me">'+kids.map(function(x){return '<option value="'+x.id+'"'+(x.id===k.id?" selected":"")+'>'+esc(x.name)+'</option>'}).join("")+'</select></div>':'')+
+  '<div class="card"><p class="sub" style="margin:0 0 6px">'+esc(k.name)+'</p><p class="sub" style="margin:0 0 6px">'+(b>0?"You currently owe":"You’re all paid up")+'</p><div class="bal">'+balHTML(b)+'</div><p class="sub" style="margin:10px 0 0">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p><div style="margin-top:12px">'+limitBar(b)+'</div></div>'+howToPay(b)+
+  '<div class="card"><h2>My purchases and payments</h2>'+history(k.id)+'</div>'+logoutRow();
 }
 function parent(){
-  var ps=parents();if(!ps.length)return '<div class="card"><h2>No parents listed yet</h2><p class="sub">The school hasn’t added any parents or guardians yet.</p></div>';
-  if(ps.indexOf(state.who.parent)<0)state.who.parent=ps[0];
-  var me=state.who.parent,kids=STUDENTS.filter(function(s){return s.parent===me}),total=kids.reduce(function(a,k){return a+(k.owed||0)},0);
-  return '<div class="card">'+picker("par",parentItems(),me,"I am")+'</div>'+
-  '<div class="card"><p class="sub" style="margin:0 0 6px">Total outstanding for your children</p><div class="bal">'+balHTML(total)+'</div></div>'+howToPay(total)+
-  '<div class="card"><h2>Your children</h2>'+kids.map(function(k){return '<div class="kid"><div class="row"><div><h3>'+esc(k.name)+'</h3><span class="sub">'+esc(k.grade)+'</span></div><div><small style="color:var(--mute)">Balance</small><div style="font:700 1.5rem \'Bricolage Grotesque\',serif">'+balHTML(k.owed||0)+'</div></div></div>'+limitBar(k.owed||0)+'<p class="sub" style="margin:0 0 8px">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p>'+history(k.id)+'</div>'}).join("")+'</div>';
+  if(!codes().length)return codeCard(true);
+  var kids=kidList();if(!kids.length)return '<p class="empty">Loading…</p>'+logoutRow();
+  var total=kids.reduce(function(a,k){return a+(k.owed||0)},0);
+  return '<div class="card"><p class="sub" style="margin:0 0 6px">Total outstanding for your children</p><div class="bal">'+balHTML(total)+'</div></div>'+howToPay(total)+
+  '<div class="card"><h2>Your children</h2>'+kids.map(function(k){return '<div class="kid"><div class="row"><div><h3>'+esc(k.name)+'</h3><span class="sub">'+esc(k.grade)+'</span></div><div><small style="color:var(--mute)">Balance</small><div style="font:700 1.5rem \'Bricolage Grotesque\',serif">'+balHTML(k.owed||0)+'</div></div></div>'+limitBar(k.owed||0)+'<p class="sub" style="margin:0 0 8px">Credit available: <strong class="clear">'+peso(k.wallet||0)+'</strong></p>'+history(k.id)+'<button class="btn sm" data-forget="'+k.id+'" style="margin-top:10px">Remove this child</button></div>'}).join("")+'</div>'+codeCard(false)+logoutRow();
 }
 /* ---- page ---- */
 function loginCard(){return '<div class="card"><h2>Sign in</h2><label for="em">Email</label><input id="em" type="email" autocomplete="username"><div style="height:10px"></div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><div style="height:12px"></div><button class="btn acc" id="login">Sign in</button></div>'}
@@ -133,7 +138,7 @@ function render(){
   $("#sub").textContent=ROLE==="staff"?"Record purchases and payments, and see who owes the canteen.":ROLE==="admin"?"Add credit, manage students and set up online payments.":"See what is owed, what was paid, and how to pay.";
   if(ROLE==="students"){tb.style.display="flex";tb.innerHTML='<button role="tab" data-v="student" aria-selected="'+(state.view==="student")+'">Student</button><button role="tab" data-v="parent" aria-selected="'+(state.view==="parent")+'">Parent</button>'}else tb.style.display="none";
   if(!cfg.apiKey||cfg.apiKey.indexOf("PASTE")===0){app.innerHTML='<div class="card"><h2>Almost there</h2><p class="sub">Open firebase-config.js and paste in your Firebase settings. The README explains how.</p></div>';return}
-  if(ROLE==="students"){app.innerHTML=loadErr?'<div class="card"><h2>Can’t load the records</h2><p class="sub">Check your connection and try again.</p></div>':!connected?'<p class="empty">Loading…</p>':state.view==="parent"?parent():student();return}
+  if(ROLE==="students"){app.innerHTML=state.view==="parent"?parent():student();return}
   if(!authReady){app.innerHTML='<p class="empty">Loading…</p>';return}
   if(!ME){app.innerHTML=loginCard();return}
   if(!ME.role){app.innerHTML='<div class="card"><h2>Waiting for approval</h2><p class="sub">You’re signed in as '+esc(ME.email)+', but this account hasn’t been approved yet. Ask the admin to add it.</p></div>'+signout();return}
@@ -146,6 +151,9 @@ document.addEventListener("click",function(e){
   if(d.v){state.view=d.v;return render()}
   if(t.id==="login"){var em=$("#em").value.trim(),pw=$("#pw").value;if(!em||!pw)return toast("Enter your email and password.");auth.signInWithEmailAndPassword(em,pw).catch(function(){toast("Couldn’t sign in. Check your email and password.")});return}
   if(t.id==="signout"){auth.signOut();return}
+  if(t.id==="addcode"){var c=$("#code").value.trim().toUpperCase();if(!c)return codeMsg("err","Enter your login code.","");db.collection("students").doc(c).get().then(function(s){if(!s.exists)return codeMsg("err","That code wasn’t found. Check it and try again.",c);var l=codes();if(l.indexOf(c)<0)l.push(c);saveCodes(l);watchKid(c);state.who.student=c;codeMsg("ok","Logged in as "+s.data().name+".","")}).catch(function(){codeMsg("err","Couldn’t check that code. Try again.",c)});return}
+  if(d.forget){saveCodes(codes().filter(function(c){return c!==d.forget}));if(listening[d.forget])listening[d.forget]();delete listening[d.forget];delete KIDS[d.forget];return render()}
+  if(t.id==="logout"){Object.keys(listening).forEach(function(c){listening[c]()});listening={};KIDS={};saveCodes([]);state.who.student="";state.codeMsg=null;state.codeText="";return render()}
   if(d.p!==undefined){state.cart[d.p]=(state.cart[d.p]||0)+1;return render()}
   if(d.m!==undefined){state.cart[d.m]=Math.max(0,(state.cart[d.m]||0)-1);return render()}
   if(t.id==="sale"||t.id==="buy"){var tot=cartTotal();if(!tot)return;var sid=cur(),items=cartItems(),paid=t.id==="sale";state.cart={};render();record(sid,paid?"sale":"purchase",items,tot).then(function(){toast(paid?"Paid and recorded: "+peso(tot):"Purchase recorded: "+peso(tot))});return}
@@ -180,7 +188,7 @@ render();
 if(cfg.apiKey&&cfg.apiKey.indexOf("PASTE")!==0){
   firebase.initializeApp(cfg);db=firebase.firestore();
   listenQR();
-  if(ROLE==="students"){startPublic()}
+  if(ROLE==="students"){codes().forEach(watchKid);render()}
   else{
     auth=firebase.auth();
     auth.onAuthStateChanged(function(u){
