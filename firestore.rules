@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isStaff() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+    function isAdmin() {
+      return isStaff() &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'admin';
+    }
+    // A student or parent whose verified email matches the student's record.
+    function mine() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        (resource.data.email == request.auth.token.email ||
+         resource.data.parentEmail == request.auth.token.email);
+    }
+
+    // Approved canteen staff and admins.
+    match /staff/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // Someone asking to be approved as staff. The admin approves or rejects.
+    match /staffRequests/{uid} {
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow read, delete: if isAdmin();
+    }
+
+    // Staff see every student. A student or parent sees only their own record.
+    match /students/{id} {
+      allow read: if isStaff() || mine();
+      allow update: if isStaff();
+      allow create, delete: if isAdmin();
+    }
+
+    match /payments/{id} {
+      allow read, create, delete: if isStaff();
+    }
+
+    match /config/{doc} {
+      allow read, write: if isStaff();
+    }
+
+    // QR codes are shown to students and parents so they can pay.
+    match /qr/{doc} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+  }
+}
